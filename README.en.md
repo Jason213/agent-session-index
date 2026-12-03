@@ -56,6 +56,8 @@ You can also run it in the background with `script/start.sh`, stop it with `scri
 2. Search on the Sessions page, select a session to read the conversation, and click “Resume” to continue in a terminal.
 3. The first time you resume a session, macOS asks whether to allow controlling the terminal; choose “Allow”.
 
+When you resume a Claude Code or Codex session in cmux, this tool starts it through cmux's own wrapper; once cmux has recorded how to restore it, cmux brings it back automatically after restarting. This requires the launch command's program to be `claude` or `codex` itself, or a launcher script without arguments that passes its arguments on to them (a Codex launcher script is started through a launcher this tool generates under `cmux` in the data directory). It does not happen with launchers that take arguments, such as `env …`, or when that agent's integration is turned off in cmux.
+
 By default the interface follows the preferred language of macOS: Chinese when it is Chinese, English otherwise. Change it under Settings > Language.
 
 About Gemini CLI: Gemini CLI cleans up old sessions by its retention period every time it starts. To avoid deleting history when resuming, this tool starts Gemini to resume a session only after you set `general.sessionRetention.enabled` to `false` in Gemini's settings; it never changes agent settings for you.

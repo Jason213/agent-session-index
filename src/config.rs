@@ -167,6 +167,11 @@ impl Paths {
     pub fn handoff_dir(&self) -> PathBuf {
         self.data_dir.join("handoff")
     }
+
+    /// 交给 cmux 包装的固定启动器目录(见 `launch::write_cmux_launcher`)。
+    pub fn cmux_dir(&self) -> PathBuf {
+        self.data_dir.join("cmux")
+    }
 }
 
 /// 用户主目录；取不到时退回当前目录，避免启动失败。

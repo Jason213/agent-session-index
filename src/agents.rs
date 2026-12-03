@@ -1,10 +1,23 @@
-//! agent 登记表：每个 agent 的标识、名称、默认位置、能否删除、fork 差异与图标都只登记在这里，
+//! agent 登记表：每个 agent 的标识、名称、默认位置、能否删除、fork 差异、cmux 包装与图标都只登记在这里，
 //! 后端各处与 `GET /api/agents`(网页、Raycast)都从这张表取。新增 agent 的步骤见 CLAUDE.md。
 
 use std::path::Path;
 
 use crate::i18n::tr;
 use crate::model::Agent;
+
+/// cmux 为 agent 准备的启动包装(cmux 在终端中设置的环境变量名)。在 cmux 中经包装启动，cmux 才能记下
+/// 启动参数并在重启后自动恢复会话；直接执行程序时 cmux 拿不到参数，重启后接不回。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CmuxWrapper {
+    /// 存放包装脚本路径的环境变量，只在 cmux 终端中存在。
+    pub shim_var: &'static str,
+    /// 指定真实程序的环境变量：包装按它启动，不再从 PATH 查找。
+    pub program_var: &'static str,
+    /// 包装执行自定义程序前是否会去掉 PATH 中的包装目录(Claude 会，Codex 不会)。不会时，启动脚本再从 PATH
+    /// 查找 agent 可能找回包装而循环启动，需要先经 `launch::write_cmux_launcher` 生成的启动器。
+    pub cleans_path: bool,
+}
 
 /// 一个 agent 的登记信息。
 #[derive(Debug)]
@@ -30,6 +43,8 @@ pub struct AgentSpec {
     pub icon_dark: Option<&'static str>,
     /// fork 方式与其他几家不同时的说明，按当前语言返回。
     pub fork_note: Option<fn() -> &'static str>,
+    /// cmux 的启动包装；有时启动脚本在 cmux 中经它启动程序(见 `launch::write_launch_script`)。
+    pub cmux_wrapper: Option<CmuxWrapper>,
 }
 
 /// 全部 agent，顺序与 `Agent` 枚举声明一致，即页面展示顺序。
@@ -46,6 +61,7 @@ pub const AGENTS: [AgentSpec; 7] = [
         icon: "claude",
         icon_dark: None,
         fork_note: None,
+        cmux_wrapper: Some(CmuxWrapper { shim_var: "CMUX_CLAUDE_WRAPPER_SHIM", program_var: "CMUX_CUSTOM_CLAUDE_PATH", cleans_path: true }),
     },
     AgentSpec {
         agent: Agent::Codex,
@@ -59,6 +75,7 @@ pub const AGENTS: [AgentSpec; 7] = [
         icon: "codex",
         icon_dark: Some("codex-dark"),
         fork_note: None,
+        cmux_wrapper: Some(CmuxWrapper { shim_var: "CMUX_CODEX_WRAPPER_SHIM", program_var: "CMUX_CUSTOM_CODEX_PATH", cleans_path: false }),
     },
     AgentSpec {
         agent: Agent::OpenCode,
@@ -72,6 +89,7 @@ pub const AGENTS: [AgentSpec; 7] = [
         icon: "opencode",
         icon_dark: None,
         fork_note: Some(opencode_fork_note),
+        cmux_wrapper: None,
     },
     AgentSpec {
         agent: Agent::Grok,
@@ -85,6 +103,7 @@ pub const AGENTS: [AgentSpec; 7] = [
         icon: "grok",
         icon_dark: None,
         fork_note: None,
+        cmux_wrapper: None,
     },
     AgentSpec {
         agent: Agent::Gemini,
@@ -98,6 +117,7 @@ pub const AGENTS: [AgentSpec; 7] = [
         icon: "gemini",
         icon_dark: None,
         fork_note: Some(gemini_fork_note),
+        cmux_wrapper: None,
     },
     AgentSpec {
         agent: Agent::ZCode,
@@ -111,6 +131,7 @@ pub const AGENTS: [AgentSpec; 7] = [
         icon: "zcode",
         icon_dark: None,
         fork_note: Some(zcode_fork_note),
+        cmux_wrapper: None,
     },
     AgentSpec {
         agent: Agent::Antigravity,
@@ -124,6 +145,7 @@ pub const AGENTS: [AgentSpec; 7] = [
         icon: "antigravity",
         icon_dark: None,
         fork_note: Some(antigravity_fork_note),
+        cmux_wrapper: None,
     },
 ];
 

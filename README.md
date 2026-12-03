@@ -60,6 +60,8 @@ cargo build --release
 
 默认终端为 cmux 时，优先在当前选中、前台仅有 Shell 的终端分屏中恢复；恢复前发送 Ctrl+C，清空其中尚未执行的输入草稿。正在运行其他前台程序、没有合适的选中终端或无法确认进程状态时，新建 workspace。恢复期间请避免同时向目标分屏输入；自定义 Ctrl+C 绑定可能影响清空行为。
 
+在 cmux 中恢复 Claude Code、Codex 会话时，本工具经 cmux 自带的包装启动它们，cmux 记下恢复信息后，重启时会自动接回。这要求启动命令的程序就是 `claude`、`codex` 本身，或是不带参数、把参数原样转给它们的启动脚本(Codex 的启动脚本经本工具在数据目录 `cmux` 下生成的启动器启动)。`env …` 这类带参数的启动器，或在 cmux 中关闭了对应 agent 的集成时，不会自动接回。
+
 界面语言默认跟随 macOS 的首选语言：中文时显示中文，其他语言显示英文，可以在“设置 > 语言”中修改。
 
 关于 Gemini CLI：Gemini CLI 每次启动都会按保留期自动清理旧会话。为避免恢复时删掉历史数据，只有你在 Gemini 的设置中把 `general.sessionRetention.enabled` 设为 `false` 后，本工具才会启动 Gemini 恢复会话；本工具不会替你修改 agent 的配置。

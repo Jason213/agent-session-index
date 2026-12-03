@@ -243,6 +243,7 @@ async fn handoff_to_zcode_opens_desktop_and_copies_prompt() {
     let url = agent_session_index::sources::zcode::workspace_url(&a.root.join("work"));
     assert!(body.ends_with(&format!("| /usr/bin/pbcopy\nexec '/usr/bin/open' '{url}'\n")), "{body}");
     assert!(body.contains(r["handoff_file"].as_str().unwrap()), "{body}");
+    assert!(!body.contains("CMUX_"), "桌面版链接不经 cmux 包装：{body}");
     let (s, r) = a.send("POST", "/api/sessions/claude/c-111/handoff", json!({"target": "codex", "dry_run": true})).await;
     assert_eq!(s, StatusCode::OK, "{r}");
     let body = std::fs::read_to_string(r["command"].as_str().unwrap().strip_prefix("/bin/sh ").unwrap()).unwrap();
@@ -421,6 +422,8 @@ async fn launch_dry_run_returns_one_shot_command() {
     let body = std::fs::read_to_string(&script).unwrap();
     assert!(body.contains("'/usr/bin/false' '--resume' 'c-111'"), "{body}");
     assert!(body.contains(&format!("cd -- '{}'", a.root.join("work").display())));
+    // 在 cmux 中经 Claude 包装启动同一程序，让 cmux 记下启动参数。
+    assert!(body.contains("export CMUX_CUSTOM_CLAUDE_PATH='/usr/bin/false'\nexec \"$CMUX_CLAUDE_WRAPPER_SHIM\" '--resume' 'c-111'\n"), "{body}");
 }
 
 #[tokio::test]
@@ -434,6 +437,47 @@ async fn launch_fork_dry_run_appends_fork_args_after_launch_prefix() {
     let body = std::fs::read_to_string(r["command"].as_str().unwrap().strip_prefix("/bin/sh ").unwrap()).unwrap();
     assert!(body.contains("'/usr/bin/true' '--x' '--resume' 'c-111' '--fork-session'"), "{body}");
     assert!(body.contains(&format!("cd -- '{}'", a.root.join("work").display())));
+}
+
+/// 程序就是 agent 本身，或启动命令只有一个程序(视为转发参数的启动脚本)时经 cmux 包装启动；
+/// Codex 包装不清理 PATH，启动脚本先经数据目录中的固定启动器。通用启动器(如 `env X=1 claude`)直接执行。
+#[tokio::test]
+async fn launch_uses_cmux_wrapper_only_for_agent_or_supported_launcher() {
+    let a = app();
+    a.import("claude").await;
+    let bin = a.root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in ["claude", "codex", "cc", "cx"] {
+        std::fs::write(bin.join(name), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(bin.join(name), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    let path = |name: &str| bin.join(name).display().to_string();
+    for (agent, launch, wrapped) in [
+        ("claude", path("cc"), true),
+        ("claude", format!("{} --flag", path("claude")), true),
+        ("claude", format!("/usr/bin/env X=1 {}", path("claude")), false),
+        ("claude", format!("{} --flag", path("cc")), false),
+        ("codex", format!("{} --flag", path("codex")), true),
+        ("codex", path("cx"), true),
+        ("codex", format!("{} --flag", path("cx")), false),
+    ] {
+        let (s, _) = a.send("PUT", "/api/settings", json!({"launch": {agent: launch}})).await;
+        assert_eq!(s, StatusCode::OK);
+        let (s, r) = if agent == "claude" {
+            a.send("POST", "/api/sessions/claude/c-111/launch", json!({"dry_run": true})).await
+        } else {
+            a.send("POST", "/api/sessions/claude/c-111/handoff", json!({"target": agent, "dry_run": true})).await
+        };
+        assert_eq!(s, StatusCode::OK, "{r}");
+        let body = std::fs::read_to_string(r["command"].as_str().unwrap().strip_prefix("/bin/sh ").unwrap()).unwrap();
+        assert_eq!(body.contains("_WRAPPER_SHIM"), wrapped, "{launch}: {body}");
+        if launch == path("cx") {
+            let launcher = body.lines().find_map(|l| l.strip_prefix("export CMUX_CUSTOM_CODEX_PATH='")).unwrap().trim_end_matches('\'');
+            let text = std::fs::read_to_string(launcher).unwrap();
+            assert!(text.ends_with(&format!("exec '{}' \"$@\"\n", path("cx"))), "{text}");
+            assert!(body.contains(&format!("fi\nexec '{}' ", path("cx"))), "不在 cmux 中时仍直接执行启动脚本：{body}");
+        }
+    }
 }
 
 #[tokio::test]

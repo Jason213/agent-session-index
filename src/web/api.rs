@@ -1,6 +1,7 @@
 //! 接口处理函数(方案第 13 节)。读取类直接只读打开索引库；写类经后台串行队列执行。
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use anyhow::anyhow;
@@ -20,7 +21,7 @@ use crate::index::search::{CleanupFilter, MATCHING_LIMIT, SearchQuery, SearchSor
 use crate::index::{IndexedSession, Index, STATUS_ACTIVE, STATUS_MISSING, STATUS_TRASHED};
 use crate::launch::gemini::{GeminiEnv, gemini_launch_plan, retention_disabled};
 use crate::launch::terminal::{app_dirs, cmux_invocation, find_cmux, run_invocation, terminal_invocation, terminal_problem};
-use crate::launch::{LaunchPlan, PreparedLaunch, prepare, resolve_launch};
+use crate::launch::{CmuxLaunch, LaunchPlan, PreparedLaunch, prepare, resolve_launch, write_cmux_launcher};
 use crate::model::{Agent, Block, Message};
 use crate::render::{Completeness, TOOL_LIMIT_BYTES, export_file_name, export_zip, handoff_prompt, render_json, render_markdown, write_handoff};
 use crate::sources::{Source, source_for};
@@ -386,12 +387,23 @@ fn build_launch(
         return Err(conflict(t!("工作目录已不存在：{}", "Working directory no longer exists: {}", cwd.display())).into());
     }
     if let Some(url) = agent.spec().desktop_url {
-        let plan = LaunchPlan { cwd: cwd.to_path_buf(), program: "/usr/bin/open".into(), args: vec![url(cwd)], title: title.to_string(), clipboard };
+        let plan = LaunchPlan { cwd: cwd.to_path_buf(), program: "/usr/bin/open".into(), args: vec![url(cwd)], title: title.to_string(), clipboard, cmux: None };
         return Ok(prepare(&plan, &state.0.paths.launch_dir())?);
     }
     let config = state.0.config.read().map_err(|_| anyhow!(tr("配置锁中毒", "Config lock poisoned")))?.clone();
     let path_env = std::env::var_os("PATH").unwrap_or_default();
     let (bin, mut fixed) = resolve_launch(config.agent(agent), &path_env, agent.display_name()).map_err(|e| conflict(e.to_string()))?;
+    // 程序就是 agent 本身，或启动命令只有一个程序(转发参数的启动脚本)时交给 cmux 包装；包装不清理 PATH 时，
+    // 启动脚本先经固定启动器。`env X=1 codex` 这类通用启动器会把包装插入的选项当成自己的选项，照旧直接执行。
+    let spec = agent.spec();
+    let cmux = match spec.cmux_wrapper {
+        Some(wrapper) if bin.file_name() == Some(OsStr::new(spec.default_bin)) => Some(CmuxLaunch { wrapper, program: bin.clone() }),
+        Some(wrapper) if fixed.is_empty() => {
+            let program = if wrapper.cleans_path { bin.clone() } else { write_cmux_launcher(&state.0.paths.cmux_dir(), spec.default_bin, &bin)? };
+            Some(CmuxLaunch { wrapper, program })
+        }
+        _ => None,
+    };
     fixed.extend(args);
     let args = fixed;
     let plan = if agent == Agent::Gemini {
@@ -400,7 +412,7 @@ fn build_launch(
         retention_disabled(&env, cwd).map_err(|b| conflict(b.message()))?;
         gemini_launch_plan(&env, &state.0.self_exe, &bin, cwd, &args, title)
     } else {
-        LaunchPlan { cwd: cwd.to_path_buf(), program: bin, args, title: title.to_string(), clipboard }
+        LaunchPlan { cwd: cwd.to_path_buf(), program: bin, args, title: title.to_string(), clipboard, cmux }
     };
     Ok(prepare(&plan, &state.0.paths.launch_dir())?)
 }
