@@ -7,6 +7,7 @@ import {
   Icon,
   List,
   Toast,
+  closeMainWindow,
   getPreferenceValues,
   openExtensionPreferences,
   showHUD,
@@ -67,6 +68,15 @@ function forkDone(agent: AgentInfo): string {
 }
 
 /**
+ * 操作成功后显示结果并收起主窗口。Raycast 的 showHUD 会自己收起窗口，Tinycast 只显示提示，所以再显式收起一次。
+ * 收起要放在最后：Tinycast 收起窗口后可能马上结束扩展，之后的提示就不会显示。
+ */
+async function showResult(message: string) {
+  await showHUD(message);
+  await closeMainWindow();
+}
+
+/**
  * 在终端中恢复会话；fork 为 true 时改为基于原会话开一个新会话，原会话不变。
  * 没能打开终端时把命令复制到剪贴板，提示到终端里粘贴执行。
  */
@@ -82,7 +92,9 @@ async function launch(base: string, m: SessionMeta, agent: AgentInfo, fork: bool
       const resumed = agent.desktop_app
         ? t("已在 {agent} 中打开工作目录，请在任务列表中选择这个会话", { agent: agent.name })
         : t("已在终端中恢复 {agent} 会话", { agent: agent.name });
-      await showHUD(fork ? forkDone(agent) : resumed);
+      // 加载动画不会自己结束，不收起就会一直停在“正在恢复会话…”。
+      await toast.hide();
+      await showResult(fork ? forkDone(agent) : resumed);
       return;
     }
     await Clipboard.copy(r.command);
@@ -155,7 +167,7 @@ async function copyCommand(base: string, m: SessionMeta) {
   try {
     const r = await launchSession(base, m.agent, m.native_id, true);
     await Clipboard.copy(r.command);
-    await showHUD(t("命令已复制，只能使用一次"));
+    await showResult(t("命令已复制，只能使用一次"));
   } catch (e) {
     await showToast({ style: Toast.Style.Failure, title: t("复制命令失败"), message: describeError(e) });
   }
